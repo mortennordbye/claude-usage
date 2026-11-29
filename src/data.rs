@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct FileEntry {
@@ -33,6 +33,42 @@ struct RawRec {
     ts: i64,
     model: u16,
     tok: [u64; 4],
+    /// Part of the cache write (`tok[CW]`) with the 1-hour TTL; the rest is 5-minute.
+    cw1h: u64,
+    flags: u8,
+}
+
+/// Reply flags that change the price.
+pub const FAST: u8 = 1;
+pub const US_ONLY: u8 = 2;
+
+/// Cache format version 1, read once to migrate: it holds the only copy of deleted logs.
+mod v1 {
+    use serde::Deserialize;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    #[derive(Deserialize)]
+    pub struct Rec {
+        pub id: u64,
+        pub ts: i64,
+        pub model: u16,
+        pub tok: [u64; 4],
+    }
+    #[derive(Deserialize)]
+    pub struct Entry {
+        pub size: u64,
+        pub offset: u64,
+        pub cwd: String,
+        pub session: String,
+        pub models: Vec<String>,
+        pub recs: Vec<Rec>,
+    }
+    #[derive(Deserialize)]
+    pub struct Cache {
+        pub version: u32,
+        pub files: HashMap<PathBuf, Entry>,
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -54,6 +90,8 @@ pub struct Msg {
     pub project: u16,
     pub session: u32,
     pub tok: [u64; 4],
+    pub cw1h: u64,
+    pub flags: u8,
 }
 
 /// Totals that Claude Code kept in ~/.claude/stats-cache.json, for days whose logs are gone.
@@ -62,6 +100,8 @@ pub struct History {
     pub until: Option<chrono::NaiveDate>,
     pub first: Option<chrono::NaiveDate>,
     pub tok: [u64; 4],
+    /// Tokens per model id, for the cost estimate of days whose logs are gone.
+    pub per_model: Vec<(String, [u64; 4])>,
     pub sessions: u64,
     pub days: Vec<chrono::NaiveDate>,
 }
@@ -112,7 +152,8 @@ pub fn load_history() -> History {
         days: c.daily.iter().filter_map(|d| date(&d.date)).collect(),
         ..Default::default()
     };
-    for m in c.models.values() {
+    for (id, m) in &c.models {
+        h.per_model.push((id.clone(), [m.input, m.output, m.cache_read, m.cache_write]));
         h.tok[IN] += m.input;
         h.tok[OUT] += m.output;
         h.tok[CR] += m.cache_read;
@@ -161,6 +202,14 @@ struct Usage {
     output_tokens: Option<u64>,
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
+    cache_creation: Option<CacheCreation>,
+    speed: Option<String>,
+    inference_geo: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CacheCreation {
+    ephemeral_1h_input_tokens: Option<u64>,
 }
 
 pub fn claude_home() -> PathBuf {
@@ -181,11 +230,56 @@ fn cache_path() -> PathBuf {
 }
 
 fn load_cache() -> Cache {
-    let c: Option<Cache> = fs::read(cache_path()).ok().and_then(|b| bincode::deserialize(&b).ok());
-    match c {
-        Some(c) if c.version == CACHE_VERSION => c,
-        _ => Cache { version: CACHE_VERSION, ..Default::default() },
+    let Ok(b) = fs::read(cache_path()) else {
+        return Cache { version: CACHE_VERSION, ..Default::default() };
+    };
+    if let Ok(c) = bincode::deserialize::<Cache>(&b)
+        && c.version == CACHE_VERSION
+    {
+        return c;
     }
+    if let Ok(old) = bincode::deserialize::<v1::Cache>(&b)
+        && old.version == 1
+    {
+        return migrate_v1(old);
+    }
+    Cache { version: CACHE_VERSION, ..Default::default() }
+}
+
+/// Keeps every record. Files that still exist are read again from the start, so they get
+/// the new fields; deleted files keep their records with the 1-hour default.
+fn migrate_v1(old: v1::Cache) -> Cache {
+    let files = old
+        .files
+        .into_iter()
+        .map(|(path, e)| {
+            let entry = if path.exists() {
+                FileEntry::default()
+            } else {
+                FileEntry {
+                    size: e.size,
+                    offset: e.offset,
+                    cwd: e.cwd,
+                    session: e.session,
+                    models: e.models,
+                    recs: e
+                        .recs
+                        .into_iter()
+                        .map(|r| RawRec {
+                            id: r.id,
+                            ts: r.ts,
+                            model: r.model,
+                            tok: r.tok,
+                            cw1h: r.tok[CW],
+                            flags: 0,
+                        })
+                        .collect(),
+                }
+            };
+            (path, entry)
+        })
+        .collect();
+    Cache { version: CACHE_VERSION, files }
 }
 
 fn save_cache(c: &Cache) {
@@ -257,7 +351,17 @@ fn parse_line(line: &[u8], e: &mut FileEntry) {
             e.models.len() - 1
         }
     };
-    e.recs.push(RawRec { id: hash(&id), ts: ts.timestamp(), model: mi as u16, tok });
+    // Without the TTL split, count the write as 1-hour: what Claude Code uses.
+    let cw1h =
+        u.cache_creation.map_or(tok[CW], |c| c.ephemeral_1h_input_tokens.unwrap_or(0).min(tok[CW]));
+    let mut flags = 0;
+    if u.speed.as_deref() == Some("fast") {
+        flags |= FAST;
+    }
+    if u.inference_geo.as_deref() == Some("us") {
+        flags |= US_ONLY;
+    }
+    e.recs.push(RawRec { id: hash(&id), ts: ts.timestamp(), model: mi as u16, tok, cw1h, flags });
 }
 
 /// Reads new complete lines. Returns true when the entry changed.
@@ -407,6 +511,8 @@ fn build(cache: &Cache) -> Data {
                     project: proj,
                     session: sess,
                     tok: r.tok,
+                    cw1h: r.cw1h,
+                    flags: r.flags,
                 });
             }
         }
@@ -497,5 +603,15 @@ mod tests {
         assert_eq!(e.recs.len(), 1);
         assert_eq!(e.recs[0].tok, [2, 474, 25473, 18373]);
         assert_eq!(e.cwd, "/x");
+        assert_eq!(e.recs[0].cw1h, 18373, "no TTL split in the line: count as 1-hour");
+    }
+
+    #[test]
+    fn ttl_split_and_flags() {
+        let mut e = FileEntry::default();
+        let line = br#"{"type":"assistant","timestamp":"2026-11-29T18:05:51Z","message":{"id":"m3","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":60,"ephemeral_1h_input_tokens":40},"speed":"fast","inference_geo":"us"}}}"#;
+        parse_line(line, &mut e);
+        assert_eq!(e.recs[0].cw1h, 40);
+        assert_eq!(e.recs[0].flags, FAST | US_ONLY);
     }
 }

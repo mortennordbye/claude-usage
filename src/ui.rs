@@ -4,6 +4,7 @@
 use crate::app::{App, RANGES, VIEWS};
 use crate::data::{CR, CW, IN, OUT};
 use crate::limits::Window;
+use crate::pricing::{PRICES_DATE, Price};
 use crate::stats::{HEAT_WEEKS, Row as StatRow, Stats};
 use crate::theme as t;
 use chrono::{Duration, Local, TimeZone};
@@ -104,7 +105,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             0 => overview(f, body, app, &s),
             1 => days(f, body, app, &s),
             2 => rows_view(f, body, app, &s, 1),
-            _ => rows_view(f, body, app, &s, 2),
+            3 => rows_view(f, body, app, &s, 2),
+            _ => usage_view(f, body, app, &s),
         },
     }
     footer(f, foot, app);
@@ -143,7 +145,7 @@ fn footer(f: &mut Frame, area: Rect, app: &App) {
     for (k, d) in [
         ("q", "quit"),
         ("tab", "view"),
-        ("1-4", "jump"),
+        ("1-5", "jump"),
         ("← →", "7 d / 30 d / 90 d"),
         ("↑ ↓", "scroll"),
         ("r", "rescan"),
@@ -758,4 +760,260 @@ fn rows_view(f: &mut Frame, area: Rect, app: &mut App, s: &Stats, kind: usize) {
         tb = tb.header(head);
     }
     f.render_stateful_widget(tb, inner, &mut app.tables[kind]);
+}
+
+// ---------- usage ----------
+
+fn usd(x: f64) -> String {
+    if x < 10.0 { format!("${x:.2}") } else { format!("${}", int(x.round() as u64)) }
+}
+
+fn per_mtok(x: f64) -> String {
+    let s = format!("{x:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.contains('.') && s.len() - s.find('.').unwrap() == 2 {
+        format!("${s}0")
+    } else {
+        format!("${s}")
+    }
+}
+
+fn usage_view(f: &mut Frame, area: Rect, app: &App, s: &Stats) {
+    let u = &s.usage;
+    let model_rows = (u.models.len() * 2 + 3).min(15) as u16;
+    let [r1, r2, r3] =
+        Layout::vertical([Length(9), Length(model_rows + 1), Min(6)]).spacing(1).areas(area);
+    let [a, b, c] = Layout::horizontal([Fill(1), Fill(1), Fill(1)]).spacing(2).areas(r1);
+
+    // API equivalent
+    let inner =
+        panel(f, a, &format!("API equivalent · {} days", app.range()), Some("list prices".into()));
+    let [big, _, rest] = Layout::vertical([Length(4), Length(1), Min(0)]).areas(inner);
+    let bt = BigText::builder()
+        .pixel_size(PixelSize::Quadrant)
+        .style(st(t::copper()))
+        .lines(vec![usd(u.total).into()])
+        .build();
+    f.render_widget(bt, big);
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("average ", st(t::fg3())),
+            Span::styled(usd(u.total / app.range() as f64), st(t::fg())),
+            Span::styled(" a day", st(t::fg3())),
+        ]),
+        Line::from(vec![
+            Span::styled("all time ", st(t::fg3())),
+            Span::styled(usd(u.all_time), st(t::fg())),
+            Span::styled(if u.all_time_estimated { " (estimate)" } else { "" }, st(t::fg3())),
+        ]),
+    ];
+    if u.unpriced_msgs > 0 {
+        lines.push(Line::styled(
+            format!("{} replies on models with no price, left out", int(u.unpriced_msgs)),
+            st(t::warn()),
+        ));
+    } else if u.fast_msgs > 0 {
+        lines.push(Line::styled(
+            format!("{} replies in fast mode (2 ×)", int(u.fast_msgs)),
+            st(t::fg3()),
+        ));
+    }
+    f.render_widget(Paragraph::new(lines), rest);
+
+    // Cache
+    let inner = panel(f, b, "Cache", None);
+    let [big, _, rest] = Layout::vertical([Length(4), Length(1), Min(0)]).areas(inner);
+    let bt = BigText::builder()
+        .pixel_size(PixelSize::Quadrant)
+        .style(st(t::fg()))
+        .lines(vec![format!("{:.1}%", u.hit_pct).into()])
+        .build();
+    f.render_widget(bt, big);
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::styled("of prompt tokens came from the cache", st(t::fg3())),
+            Line::from(vec![
+                Span::styled("saved ", st(t::fg3())),
+                Span::styled(usd(u.saving), st(t::fg())),
+                Span::styled(" against no cache", st(t::fg3())),
+            ]),
+        ]),
+        rest,
+    );
+
+    // Where the money goes
+    let inner = panel(f, c, "Where the money goes", None);
+    let mut parts = [
+        ("cache read", u.parts[2], t::series(0)),
+        ("cache write", u.parts[3], t::series(1)),
+        ("output", u.parts[1], t::copper()),
+        ("input", u.parts[0], t::series(2)),
+    ];
+    parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let w = inner.width as usize;
+    let mut cells: Vec<usize> = parts
+        .iter()
+        .map(|p| {
+            if p.1 <= 0.0 || u.total <= 0.0 {
+                0
+            } else {
+                ((p.1 / u.total * w as f64).round() as usize).max(1)
+            }
+        })
+        .collect();
+    let used: usize = cells.iter().sum();
+    if used != w && cells[0] > 0 {
+        cells[0] = (cells[0] + w).saturating_sub(used);
+    }
+    let mut lines = vec![Line::from(
+        parts
+            .iter()
+            .zip(&cells)
+            .map(|(p, &n)| Span::styled("█".repeat(n), st(p.2)))
+            .collect::<Vec<_>>(),
+    )];
+    lines.push(Line::default());
+    for p in &parts {
+        let pct = if u.total > 0.0 { p.1 * 100.0 / u.total } else { 0.0 };
+        lines.push(pad_between(
+            vec![Span::styled("■ ", st(p.2)), Span::styled(p.0.to_string(), st(t::fg2()))],
+            vec![
+                Span::styled(usd(p.1), st(t::fg())),
+                Span::styled(format!("  {pct:>3.0} %"), st(t::fg3())),
+            ],
+            inner.width,
+        ));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+
+    // Per model
+    let inner = panel(f, r2, "Per model", Some("price per million tokens under each model".into()));
+    let mut rows = Vec::new();
+    let mut tot = ([0u64; 4], 0u64, 0u64, 0.0f64);
+    for m in &u.models {
+        let w5 = m.tok[CW].saturating_sub(m.cw1h);
+        rows.push(
+            Row::new(vec![
+                Cell::from(Span::styled(m.name.clone(), st(t::fg()))),
+                num(tk(m.tok[IN])),
+                num(tk(m.tok[OUT])),
+                num(tk(m.tok[CR])),
+                num(tk(w5)),
+                num(tk(m.cw1h)),
+                num(int(m.msgs)),
+                Cell::from(
+                    Line::styled(
+                        if m.price.is_some() { usd(m.cost) } else { "no price".into() },
+                        st(if m.price.is_some() { t::copper() } else { t::warn() }),
+                    )
+                    .right_aligned(),
+                ),
+            ])
+            .style(st(t::fg2())),
+        );
+        if let Some(p) = m.price {
+            rows.push(price_row(&p));
+        }
+        for i in 0..4 {
+            tot.0[i] += m.tok[i];
+        }
+        tot.1 += m.cw1h;
+        tot.2 += m.msgs;
+        tot.3 += m.cost;
+    }
+    rows.push(
+        Row::new(vec![
+            Cell::from("Total"),
+            num(tk(tot.0[IN])),
+            num(tk(tot.0[OUT])),
+            num(tk(tot.0[CR])),
+            num(tk(tot.0[CW].saturating_sub(tot.1))),
+            num(tk(tot.1)),
+            num(int(tot.2)),
+            Cell::from(Line::styled(usd(tot.3), st(t::copper())).right_aligned()),
+        ])
+        .style(st(t::fg())),
+    );
+    let widths = vec![Fill(2), Fill(1), Fill(1), Fill(1), Fill(1), Fill(1), Fill(1), Fill(1)];
+    let tb = table(
+        &[
+            "MODEL",
+            "INPUT",
+            "OUTPUT",
+            "CACHE READ",
+            "WRITE 5 M",
+            "WRITE 1 H",
+            "MESSAGES",
+            "API COST",
+        ],
+        rows,
+        widths,
+    );
+    f.render_widget(tb, inner);
+
+    // Per day and per project
+    let [l, r] = Layout::horizontal([Fill(17), Fill(10)]).spacing(2).areas(r3);
+    let peak = u.per_day.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1));
+    let right = peak.filter(|p| p.1 > 0.0).and_then(|(i, v)| {
+        s.days.get(i).map(|d| format!("peak {} · {}", usd(v), d.date.format("%-d %b")))
+    });
+    let inner = panel(f, l, "API equivalent per day", right);
+    let [chart, axis] = Layout::vertical([Min(1), Length(1)]).areas(inner);
+    // One value per column, so the bars fill the panel at any range.
+    let n = u.per_day.len().max(1);
+    let wcol = chart.width.max(1) as usize;
+    let data: Vec<u64> =
+        (0..wcol).map(|c| (u.per_day[(c * n / wcol).min(n - 1)] * 100.0) as u64).collect();
+    f.render_widget(
+        Sparkline::default().data(&data).style(Style::new().fg(t::copper()).bg(t::surface())),
+        chart,
+    );
+    let first = s.days.first().map(|d| d.date.format("%-d %b").to_string()).unwrap_or_default();
+    let mid = s
+        .days
+        .get(s.days.len() / 2)
+        .map(|d| d.date.format("%-d %b").to_string())
+        .unwrap_or_default();
+    let half = (axis.width as usize / 2).saturating_sub(first.len() + mid.len() / 2);
+    f.render_widget(
+        Paragraph::new(pad_between(
+            vec![
+                Span::styled(first, st(t::fg3())),
+                Span::raw(" ".repeat(half)),
+                Span::styled(mid, st(t::fg3())),
+            ],
+            vec![Span::styled("today", st(t::fg3()))],
+            axis.width,
+        )),
+        axis,
+    );
+
+    let inner = panel(f, r, "Per project", Some(format!("prices {PRICES_DATE}")));
+    let lines: Vec<Line> = u
+        .projects
+        .iter()
+        .map(|(name, c)| {
+            let other = name == "other";
+            pad_between(
+                vec![Span::styled(name.clone(), st(if other { t::fg3() } else { t::fg2() }))],
+                vec![Span::styled(usd(*c), st(if other { t::fg3() } else { t::fg() }))],
+                inner.width,
+            )
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn price_row(p: &Price) -> Row<'static> {
+    let c = |x: f64| Cell::from(Line::styled(per_mtok(x), st(t::fg3())).right_aligned());
+    Row::new(vec![
+        Cell::from(""),
+        c(p.input),
+        c(p.output),
+        c(p.read),
+        c(p.write_5m),
+        c(p.write_1h),
+        Cell::from(""),
+        Cell::from(""),
+    ])
 }

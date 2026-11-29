@@ -1,4 +1,4 @@
-//! `claude-usage --snapshot out.html [--view 1-4] [--size 140x42]`: renders one frame to HTML.
+//! `claude-usage --snapshot out.html [--view 1-5] [--size 140x42]`: renders one frame to HTML.
 //! Used to compare the real result with the planned picture.
 
 use crate::app::App;
@@ -37,7 +37,7 @@ pub fn run(args: &[String]) -> Result<()> {
         app.limits = demo_limits();
         app.fixed_limits = true;
     }
-    app.view = view.clamp(1, 4) - 1;
+    app.view = view.clamp(1, 5) - 1;
     app.tick();
     let mut term = Terminal::new(TestBackend::new(w, h))?;
     term.draw(|f| ui::draw(f, &mut app))?;
@@ -107,7 +107,11 @@ fn demo_data() -> Data {
                     project,
                     session,
                     tok: [rnd(2, 60), rnd(80, 3_000), rnd(40_000, 220_000), rnd(500, 12_000)],
+                    cw1h: 0,
+                    flags: 0,
                 });
+                let last = msgs.last_mut().unwrap();
+                last.cw1h = last.tok[3] * 9 / 10;
             }
         }
     }
