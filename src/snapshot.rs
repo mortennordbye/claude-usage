@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let (fg0, bg0) = ("#e9ebe9", "#090c0a");
     let buf = term.backend().buffer();
     let mut html = format!(
-        "<!doctype html><meta charset=utf-8><body style=\"margin:0;background:{bg0}\"><style>div{{display:flex;height:18px}}i{{font-style:normal;display:inline-block;width:8.4px;height:18px;line-height:18px;text-align:center;overflow:visible;white-space:pre}}</style><div style=\"padding:12px;font:13px Menlo,monospace;color:{fg0};background:{bg0};display:block;height:auto\">"
+        "<!doctype html><meta charset=utf-8><body style=\"margin:0;background:{bg0}\"><style>div{{display:flex;height:36px}}i{{font-style:normal;display:inline-block;width:16.8px;height:36px;line-height:36px;text-align:center;overflow:visible;white-space:pre}}</style><div id=\"frame\" style=\"padding:24px;font:26px Menlo,monospace;color:{fg0};background:{bg0};display:inline-block;height:auto\">"
     );
     for y in 0..h {
         html.push_str("<div>");
@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> Result<()> {
             let c = &buf[(x, y)];
             let mut style = format!("color:{};background:{}", hex(c.fg, fg0), hex(c.bg, bg0));
             if c.modifier.contains(Modifier::UNDERLINED) {
-                style.push_str(";text-decoration:underline;text-decoration-color:#7f5a2f;text-underline-offset:3px");
+                style.push_str(";text-decoration:underline;text-decoration-color:#7f5a2f;text-underline-offset:6px");
             }
             let sym = c.symbol().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
             html.push_str(&format!("<i style=\"{style}\">{sym}</i>"));
