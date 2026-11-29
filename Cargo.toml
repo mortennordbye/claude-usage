@@ -11,7 +11,7 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1.0.105"
-bincode = "1"
+bincode = "3"
 chrono = "0.4.45"
 dirs = "7.0.0"
 memchr = "2.8.3"
