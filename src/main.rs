@@ -1,6 +1,7 @@
 mod app;
 mod data;
 mod limits;
+mod pricing;
 mod snapshot;
 mod stats;
 mod theme;
@@ -17,7 +18,7 @@ fn main() -> Result<()> {
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "claude-usage: Claude Code usage on this laptop.\n\nKeys: q quit, tab view, 1-4 jump, left/right range, up/down scroll, r rescan."
+            "claude-usage: Claude Code usage on this laptop.\n\nKeys: q quit, tab view, 1-5 jump, left/right range, up/down scroll, r rescan."
         );
         return Ok(());
     }

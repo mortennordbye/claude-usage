@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 pub const RANGES: [usize; 3] = [7, 30, 90];
-pub const VIEWS: [&str; 4] = ["Overview", "Days", "Projects", "Sessions"];
+pub const VIEWS: [&str; 5] = ["Overview", "Days", "Projects", "Sessions", "Usage"];
 
 pub struct App {
     pub view: usize,
@@ -19,7 +19,7 @@ pub struct App {
     pub stats: Option<Rc<Stats>>,
     pub pace: Option<Rc<Pace>>,
     pub limits: Limits,
-    pub tables: [TableState; 3],
+    pub tables: [TableState; 4],
     pub progress: Arc<Progress>,
     rx: Option<Receiver<Arc<Data>>>,
     last_refresh: Option<Instant>,
@@ -97,7 +97,7 @@ impl App {
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return true,
             KeyCode::Tab => self.view = (self.view + 1) % VIEWS.len(),
             KeyCode::BackTab => self.view = (self.view + VIEWS.len() - 1) % VIEWS.len(),
-            KeyCode::Char(c @ '1'..='4') => self.view = c as usize - '1' as usize,
+            KeyCode::Char(c @ '1'..='5') => self.view = c as usize - '1' as usize,
             KeyCode::Left | KeyCode::Char('h') if self.range_ix > 0 => {
                 self.range_ix -= 1;
                 self.stats_dirty = true;

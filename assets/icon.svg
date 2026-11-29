@@ -1,0 +1,40 @@
+<!-- claude-usage: on a dark eucalyptus tile, a brass gauge track filled two thirds in copper, with one green lit point at its centre. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="claude-usage">
+  <title>claude-usage</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2a20"/>
+      <stop offset="1" stop-color="#090c0a"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx=".24" cy="-.08" r="1">
+      <stop offset="0" stop-color="#65a16e" stop-opacity=".22"/>
+      <stop offset=".62" stop-color="#65a16e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd49a" stop-opacity=".28"/>
+      <stop offset=".5" stop-color="#ffd49a" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#lamp)"/>
+  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="url(#edge)" stroke-width="4"/>
+
+  <!-- gauge track: 270 degrees, from lower left to lower right -->
+  <path d="M149.9 378.1 A150 150 0 1 1 362.1 378.1" fill="none" stroke="#4a3520" stroke-width="44" stroke-linecap="round"/>
+  <!-- fill: 64 % of the track -->
+  <path d="M149.9 378.1 A150 150 0 0 1 347.9 153.5" fill="none" stroke="#c09955" stroke-width="44" stroke-linecap="round"/>
+  <!-- ticks at the quarter marks -->
+  <g stroke="#e9ebe9" stroke-opacity=".55" stroke-width="8" stroke-linecap="round">
+    <path d="M115.3 412.7 L101.2 426.8"/>
+    <path d="M396.7 412.7 L410.8 426.8"/>
+    <path d="M256 80 L256 60"/>
+  </g>
+
+  <!-- the one lit point -->
+  <circle cx="256" cy="272" r="30" fill="#65a16e"/>
+  <circle cx="246" cy="262" r="9" fill="#e9ebe9" fill-opacity=".35"/>
+
+  <!-- prompt under the gauge -->
+  <path d="M206 420 L230 438 L206 456" fill="none" stroke="#e9ebe9" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M250 456 L306 456" stroke="#e9ebe9" stroke-width="12" stroke-linecap="round"/>
+</svg>

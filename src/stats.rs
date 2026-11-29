@@ -1,6 +1,7 @@
 //! Numbers for the views, computed once per data change or range change.
 
-use crate::data::{CR, CW, Data, IN, Msg, OUT};
+use crate::data::{CR, CW, Data, FAST, IN, Msg, OUT, model_name};
+use crate::pricing::{self, Price};
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use std::collections::{HashMap, HashSet};
 
@@ -69,6 +70,33 @@ pub struct Stats {
     pub active_days: usize,
     /// Days with no data at all: after stats-cache.json stops and before the oldest log.
     pub gap: Option<(NaiveDate, NaiveDate)>,
+    pub usage: Usage,
+}
+
+pub struct ModelCost {
+    pub name: String,
+    pub tok: [u64; 4],
+    pub cw1h: u64,
+    pub msgs: u64,
+    pub price: Option<Price>,
+    pub cost: f64,
+}
+
+/// The Usage tab: tokens in depth and the API-equivalent cost for the range.
+pub struct Usage {
+    pub models: Vec<ModelCost>,
+    pub total: f64,
+    /// Cost by token kind: input, output, cache read, cache write.
+    pub parts: [f64; 4],
+    pub per_day: Vec<f64>,
+    pub projects: Vec<(String, f64)>,
+    pub saving: f64,
+    pub hit_pct: f64,
+    pub unpriced_msgs: u64,
+    pub fast_msgs: u64,
+    pub all_time: f64,
+    /// All time includes stats-cache.json totals, priced without the TTL split.
+    pub all_time_estimated: bool,
 }
 
 pub fn day_of(ts: i64) -> NaiveDate {
@@ -312,6 +340,93 @@ pub fn compute(d: &Data, now: i64, range: usize) -> Stats {
         first_day: h.first.or(log_first),
         active_days: all_days.len(),
         gap,
+        usage: usage(d, in_range, first, range, after),
+    }
+}
+
+fn usage(d: &Data, in_range: &[Msg], first: NaiveDate, range: usize, after_history: i64) -> Usage {
+    let prices: Vec<Option<Price>> = d.models.iter().map(|m| pricing::price(m)).collect();
+    let mut models: Vec<ModelCost> = d
+        .models
+        .iter()
+        .zip(&prices)
+        .map(|(n, p)| ModelCost {
+            name: n.clone(),
+            tok: [0; 4],
+            cw1h: 0,
+            msgs: 0,
+            price: *p,
+            cost: 0.0,
+        })
+        .collect();
+    let mut parts = [0.0; 4];
+    let mut per_day = vec![0.0; range];
+    let mut proj: HashMap<u16, f64> = HashMap::new();
+    let (mut saving, mut unpriced, mut fast) = (0.0, 0, 0);
+    let (mut read, mut prompt) = (0u64, 0u64);
+    for m in in_range {
+        let mc = &mut models[m.model as usize];
+        add(&mut mc.tok, &m.tok);
+        mc.cw1h += m.cw1h;
+        mc.msgs += 1;
+        read += m.tok[CR];
+        prompt += m.tok[IN] + m.tok[CR] + m.tok[CW];
+        if m.flags & FAST != 0 {
+            fast += 1;
+        }
+        let Some(pr) = prices[m.model as usize] else {
+            unpriced += 1;
+            continue;
+        };
+        let c = pricing::cost_parts(m, &pr);
+        let sum: f64 = c.iter().sum();
+        for i in 0..4 {
+            parts[i] += c[i];
+        }
+        mc.cost += sum;
+        saving += pricing::cache_saving(m, &pr);
+        *proj.entry(m.project).or_default() += sum;
+        let di = (day_of(m.ts) - first).num_days();
+        if di >= 0 && (di as usize) < range {
+            per_day[di as usize] += sum;
+        }
+    }
+    models.retain(|m| m.msgs > 0);
+    models.sort_by(|a, b| b.cost.total_cmp(&a.cost).then(b.msgs.cmp(&a.msgs)));
+    let mut projects: Vec<(String, f64)> =
+        proj.into_iter().map(|(p, c)| (d.projects[p as usize].clone(), c)).collect();
+    projects.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if projects.len() > 5 {
+        let rest: f64 = projects[4..].iter().map(|p| p.1).sum();
+        projects.truncate(4);
+        projects.push(("other".into(), rest));
+    }
+
+    // All time = stats-cache.json per model + logs after it.
+    let mut all_time = 0.0;
+    for (id, tok) in &d.history.per_model {
+        if let Some(pr) = pricing::price(&model_name(id)) {
+            all_time += pricing::history_cost(tok, &pr);
+        }
+    }
+    for m in from(&d.msgs, after_history) {
+        if let Some(pr) = prices[m.model as usize] {
+            all_time += pricing::cost_parts(m, &pr).iter().sum::<f64>();
+        }
+    }
+
+    Usage {
+        models,
+        total: parts.iter().sum(),
+        parts,
+        per_day,
+        projects,
+        saving,
+        hit_pct: if prompt > 0 { read as f64 * 100.0 / prompt as f64 } else { 0.0 },
+        unpriced_msgs: unpriced,
+        fast_msgs: fast,
+        all_time,
+        all_time_estimated: !d.history.per_model.is_empty(),
     }
 }
 

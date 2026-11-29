@@ -1,4 +1,4 @@
-//! `claude-usage --snapshot out.html [--view 1-4] [--size 140x42]`: renders one frame to HTML.
+//! `claude-usage --snapshot out.html [--view 1-5] [--size 140x42]`: renders one frame to HTML.
 //! Used to compare the real result with the planned picture.
 
 use crate::app::App;
@@ -37,7 +37,7 @@ pub fn run(args: &[String]) -> Result<()> {
         app.limits = demo_limits();
         app.fixed_limits = true;
     }
-    app.view = view.clamp(1, 4) - 1;
+    app.view = view.clamp(1, 5) - 1;
     app.tick();
     let mut term = Terminal::new(TestBackend::new(w, h))?;
     term.draw(|f| ui::draw(f, &mut app))?;
@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let (fg0, bg0) = ("#e9ebe9", "#090c0a");
     let buf = term.backend().buffer();
     let mut html = format!(
-        "<!doctype html><meta charset=utf-8><body style=\"margin:0;background:{bg0}\"><style>div{{display:flex;height:18px}}i{{font-style:normal;display:inline-block;width:8.4px;height:18px;line-height:18px;text-align:center;overflow:visible;white-space:pre}}</style><div style=\"padding:12px;font:13px Menlo,monospace;color:{fg0};background:{bg0};display:block;height:auto\">"
+        "<!doctype html><meta charset=utf-8><body style=\"margin:0;background:{bg0}\"><style>div{{display:flex;height:36px}}i{{font-style:normal;display:inline-block;width:16.8px;height:36px;line-height:36px;text-align:center;overflow:visible;white-space:pre}}</style><div id=\"frame\" style=\"padding:24px;font:26px Menlo,monospace;color:{fg0};background:{bg0};display:inline-block;height:auto\">"
     );
     for y in 0..h {
         html.push_str("<div>");
@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> Result<()> {
             let c = &buf[(x, y)];
             let mut style = format!("color:{};background:{}", hex(c.fg, fg0), hex(c.bg, bg0));
             if c.modifier.contains(Modifier::UNDERLINED) {
-                style.push_str(";text-decoration:underline;text-decoration-color:#7f5a2f;text-underline-offset:3px");
+                style.push_str(";text-decoration:underline;text-decoration-color:#7f5a2f;text-underline-offset:6px");
             }
             let sym = c.symbol().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
             html.push_str(&format!("<i style=\"{style}\">{sym}</i>"));
@@ -107,7 +107,11 @@ fn demo_data() -> Data {
                     project,
                     session,
                     tok: [rnd(2, 60), rnd(80, 3_000), rnd(40_000, 220_000), rnd(500, 12_000)],
+                    cw1h: 0,
+                    flags: 0,
                 });
+                let last = msgs.last_mut().unwrap();
+                last.cw1h = last.tok[3] * 9 / 10;
             }
         }
     }
