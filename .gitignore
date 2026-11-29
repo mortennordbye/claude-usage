@@ -1,0 +1,13 @@
+/target
+
+# macOS
+.DS_Store
+
+# Editors / IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# Never commit the setup plan
+SETUP-PLAN.md

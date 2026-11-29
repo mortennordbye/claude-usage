@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work as it should
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version and terminal
+      placeholder: "claude-usage v0.1.0, Ghostty on macOS 26"
+    validations:
+      required: true
+
+  - type: textarea
+    id: screen
+    attributes:
+      label: Screenshot
+      description: Optional. Your real screen shows your projects and account; crop or blur what you do not want public.
+    validations:
+      required: false
