@@ -1,0 +1,142 @@
+name: Release Binaries
+
+# Called by release-please.yml once it has cut a release, and runnable by hand to backfill
+# assets onto an existing tag. Not triggered by `release: published` or a tag push:
+# release-please creates both with GITHUB_TOKEN, and GitHub starts no workflow runs from
+# events raised by that token.
+#
+# The release starts as a draft (release-please-config.json) and `publish` takes it out of
+# draft once every asset is uploaded, so `releases/latest` never points at a release
+# without binaries. A draft has no git tag yet, so the builds check out `ref`.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag to build and attach assets to
+        required: true
+        type: string
+      ref:
+        description: Commit to build from. Needed while the release is still a draft.
+        required: false
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and attach assets to (e.g. v0.1.0)
+        required: true
+        type: string
+      ref:
+        description: Commit to build from. Leave empty to build the tag itself.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS universal
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || inputs.tag }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build both architectures
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Combine into a universal binary
+        run: |
+          lipo -create -output claude-usage \
+            target/aarch64-apple-darwin/release/claude-usage \
+            target/x86_64-apple-darwin/release/claude-usage
+          lipo -info claude-usage
+          codesign --force --sign - claude-usage
+          ./claude-usage --help
+
+      - name: Package
+        id: package
+        run: |
+          name="claude-usage-${{ inputs.tag }}-macos-universal"
+          mkdir -p "dist/$name"
+          cp claude-usage README.md LICENSE "dist/$name/"
+          tar -czf "$name.tar.gz" -C dist "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "asset=$name" >> "$GITHUB_OUTPUT"
+
+      # gh, not a release action: the action resolves the release from github.ref, which
+      # is a branch when this workflow is called or dispatched, and then 403s.
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.tag }}" \
+            "${{ steps.package.outputs.asset }}.tar.gz" \
+            "${{ steps.package.outputs.asset }}.tar.gz.sha256" \
+            --clobber
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || inputs.tag }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        id: package
+        run: |
+          name="claude-usage-${{ inputs.tag }}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp target/${{ matrix.target }}/release/claude-usage README.md LICENSE "dist/$name/"
+          tar -czf "$name.tar.gz" -C dist "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "asset=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.tag }}" \
+            "${{ steps.package.outputs.asset }}.tar.gz" \
+            "${{ steps.package.outputs.asset }}.tar.gz.sha256" \
+            --clobber
+
+  # Publishing creates the git tag and moves `releases/latest`, so it runs only after
+  # every asset is in place.
+  publish:
+    name: Publish release
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Take the release out of draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "${{ inputs.tag }}" --draft=false
