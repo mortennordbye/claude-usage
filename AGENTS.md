@@ -23,6 +23,7 @@ cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo te
 
 - `src/data.rs`: reads `~/.claude/projects/**/*.jsonl`, the cache, project names
 - `src/stats.rs`: everything a view shows, computed once per data or range change
+- `src/pricing.rs`: Claude API list prices and the cost of one reply
 - `src/limits.rs`: plan limits from `~/.claude/state/usage-limits.json`
 - `src/ui.rs`: layout and widgets; `src/theme.rs`: colours
 - `src/snapshot.rs`: `--snapshot` HTML render and the `--demo` data
@@ -35,6 +36,10 @@ cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo te
   the same message id and usage. Count each message id once.
 - **Claude Code deletes logs after 30 days.** Cache entries for deleted files are the only
   copy left. Never drop them, also not on a rescan.
+- **The cache format has a version.** A change to `FileEntry` or `RawRec` bumps
+  `CACHE_VERSION` and adds a migration from the old format, as `migrate_v1` does.
+- **Prices change.** Update `src/pricing.rs` and `PRICES_DATE` from the pricing page; never
+  guess a price for a new model, leave it unpriced.
 - **Real data is private.** Screenshots for the README or issues come from `--demo`.
 - **Colours are brand tokens.** Use `theme.rs`; green (`lit`) is used once per view.
 

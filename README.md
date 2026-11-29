@@ -67,14 +67,27 @@ are kept per account, so switching accounts does not lose the other one.
 | Days | One row per day in the range: output, input, cache read, cache write, messages, sessions |
 | Projects | One row per project (the git repo of the working directory) |
 | Sessions | One row per session, newest first, with its main model |
+| Usage | Tokens per model with the cache-write split (5 minutes, 1 hour), the cost at Claude API list prices, cache hit rate and saving, cost per day and per project |
 
 | Key | Action |
 | --- | ------ |
-| `tab`, `1`–`4` | change tab |
+| `tab`, `1`–`5` | change tab |
 | `←` `→` | range: 7, 30 or 90 days |
 | `↑` `↓`, `PgUp` `PgDn` | scroll a table |
 | `r` | read all logs again |
 | `q` | quit |
+
+### API-equivalent cost
+
+The Usage tab shows what the same tokens would cost on the Claude API at list prices. On a
+Pro or Max plan you do not pay this; it shows the value of what you used. Each reply is
+priced by token kind: input, output, cache read, 5-minute and 1-hour cache writes. Fast
+mode (2 ×), US-only inference (1.1 ×) and Haiku 5.5's long-prompt tier (5 ×) are applied
+when the log says so. A model with no price in `src/pricing.rs` is left out of the totals
+and the tab says how many replies that is. Days covered only by `stats-cache.json` are
+priced as 1-hour writes and marked "estimate".
+
+<img src="docs/usage.png" alt="The Usage tab, with made-up demo data" width="900">
 
 ### Where the numbers come from
 
