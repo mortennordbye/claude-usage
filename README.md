@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon.svg" alt="" width="112" height="112">
+
 # claude-usage
 
 ### Your Claude Code usage in the terminal: plan limits, tokens per day, model and project, all time.
@@ -11,7 +13,7 @@ Claude Code keeps a log of every reply on your disk, with the model and the toke
 claude-usage reads those logs and shows them as one screen. It runs locally, reads only,
 and sends nothing anywhere.
 
-<img src="docs/screenshot.png" alt="The Overview tab, with made-up demo data" width="900">
+<img src="docs/overview.png" alt="The Overview tab, with made-up demo data" width="900">
 
 </div>
 
