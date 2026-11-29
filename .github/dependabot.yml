@@ -19,6 +19,10 @@ updates:
   # Majors stay individual, so one breaking crate cannot hold back the rest.
   - package-ecosystem: "cargo"
     directory: "/"
+    ignore:
+      # 3.0.0 only contains a compile error; the crate is no longer maintained.
+      - dependency-name: "bincode"
+        update-types: ["version-update:semver-major"]
     schedule:
       interval: "weekly"
     cooldown:
